@@ -22,7 +22,7 @@ if (!defined('ABSPATH')) {
 
 // 定义插件常量
 define('BABY_WP_COMMENT_FILTER_VERSION', '1.0.5');
-define('BABY_WP_COMMENT_FILTER_PLUGIN_FILE', __FILE__);
+define('BABY_WP_COMMENT_FILTER_PLUGIN_FILE', plugin_dir_path(__FILE__));
 define('BABY_WP_COMMENT_FILTER_PLUGIN_DIR', plugin_dir_path(__FILE__));
 define('BABY_WP_COMMENT_FILTER_PLUGIN_URL', plugin_dir_url(__FILE__));
 
@@ -30,11 +30,12 @@ define('BABY_WP_COMMENT_FILTER_PLUGIN_URL', plugin_dir_url(__FILE__));
  * 主插件类
  */
 class Baby_WP_Comment_Filter {
-    
     /**
      * 插件实例
      */
     private static $instance = null;
+
+    private $baidu_censor;
     
     /**
      * 获取插件实例
@@ -52,6 +53,7 @@ class Baby_WP_Comment_Filter {
     private function __construct() {
         $this->init_hooks();
         $this->load_dependencies();
+        $this->baidu_censor = new Baby_WP_Baidu_TextCensor();
     }
     
     /**
@@ -70,6 +72,8 @@ class Baby_WP_Comment_Filter {
      */
     private function load_dependencies() {
         require_once BABY_WP_COMMENT_FILTER_PLUGIN_DIR . 'includes/helper-functions.php';
+        require_once BABY_WP_COMMENT_FILTER_PLUGIN_DIR . 'includes\baidu-textcensor.php';
+        require_once BABY_WP_COMMENT_FILTER_PLUGIN_DIR . 'includes\lib\AipBase.php';
     }
     
     /**
@@ -140,7 +144,7 @@ class Baby_WP_Comment_Filter {
             array($this, 'custom_banned_words_callback'),
             'baby-wp-comment-filter',
             'baby_wp_comment_filter_main'
-        );
+        );     
         
         // 使用WordPress设置的关键词
         add_settings_field(
@@ -168,6 +172,10 @@ class Baby_WP_Comment_Filter {
             'baby-wp-comment-filter',
             'baby_wp_comment_filter_main'
         );
+
+        // 启用、注册百度文本审核设置
+        Baby_WP_Baidu_TextCensor::register_settings();   
+
     }
     
     /**
@@ -595,11 +603,27 @@ class Baby_WP_Comment_Filter {
                 <div class="baby-wp-stats">
                     <h3>📊 插件统计信息</h3>
                     <?php
-                    $stats = baby_wp_get_plugin_stats();
+                        // 调用统计函数
+                        $stats = baby_wp_get_plugin_stats();
+                    ?>
+                    <h4>基础审核</h4>
+                    <?php       
                     echo '<p><strong>总过滤次数：</strong>' . intval($stats['total_filtered']) . '</p>';
                     echo '<p><strong>字数限制过滤：</strong>' . intval($stats['filtered_by_length']) . '</p>';
                     echo '<p><strong>中文检测过滤：</strong>' . intval($stats['filtered_by_chinese']) . '</p>';
                     echo '<p><strong>关键词过滤：</strong>' . intval($stats['filtered_by_keywords']) . '</p>';
+                    ?>
+                    <h4>百度审核</h4>
+                    <?php
+                    echo '<p><strong>百度审核状态：</strong>' . 
+                        (baby_wp_is_baidu_censor_enabled() ? 
+                            '<span style="color: #46b450;">✅ 已启用</span>' : 
+                            '<span style="color: #dc3232;">❌ 未配置</span>') . 
+                        '</p>';      
+                    echo '<p><strong>过滤次数 ：</strong>' . intval($stats['filtered_by_BaiDu']) . '</p>';
+                    echo '<p><strong>人工审核：</strong>' . intval($stats['pending_by_BaiDu']) . '</p>';
+                    echo '<p><strong>报错次数：</strong>' . intval($stats['BaiDu_errors']) . '</p>';
+
                     echo '<p><strong>最后重置时间：</strong>' . date('Y-m-d H:i:s', $stats['last_reset']) . '</p>';
                     ?>
                     <p>
@@ -795,10 +819,99 @@ class Baby_WP_Comment_Filter {
             baby_wp_update_stats('filtered_by_keywords');
             wp_die($messages['banned_word'], $titles['banned_word'], array('back_link' => true));
         }
-        
+
+        // 百度文本审核
+        if (baby_wp_is_baidu_censor_enabled()) {
+            try {
+                $email = $commentdata['comment_author_email'] ?? '';
+                $ip = $_SERVER['REMOTE_ADDR'] ?? '';
+                $result = $this->baidu_censor->check_text($comment_content, $email, $ip);
+                
+                // 状态处理
+                switch ($result['status'] ?? 'error') {
+                    case 'rejected':
+                        baby_wp_update_stats('filtered_by_BaiDu');
+                        wp_die(
+                            $result['message'] ?? __('评论包含不符合规范的内容', 'baby-wp-comment-filter'),
+                            __('评论审核失败', 'baby-wp-comment-filter'),
+                            ['back_link' => true, 'response' => 403]
+                        );
+                        break;
+                        
+                    case 'pending':
+                        baby_wp_update_stats('pending_by_BaiDu');
+                        
+                        if (isset($result['is_error']) && $result['is_error']) {
+                            baby_wp_update_stats('BaiDu_errors');
+                            error_log('[BaiDu Censor] API错误: ' . print_r([
+                                'time' => current_time('mysql'),
+                                'error' => $result['error_info'] ?? $result,
+                                'comment_snippet' => substr($comment_content, 0, 100)
+                            ], true));
+                        }
+                        
+                        // 使用统一的方法添加钩子
+                        $this->add_censor_hook('pending', $result);
+                        break;
+                        
+                    case 'error':
+                        baby_wp_update_stats('BaiDu_errors');
+                        error_log('[BaiDu Censor] API严重错误: ' . print_r($result, true));
+                        
+                        // 使用统一的方法添加钩子
+                        $this->add_censor_hook('error', $result);
+                        break;
+                }
+                
+            } catch (Exception $e) {
+                // 异常处理
+                baby_wp_update_stats('BaiDu_errors');
+                
+                error_log('[BaiDu Censor] 系统异常: ' . $e->getMessage() . "\n" . $e->getTraceAsString());
+                
+                // 记录完整错误但不暴露给用户
+                update_option('baby_wp_last_censor_error', [
+                    'time' => current_time('mysql'),
+                    'exception' => $e->getMessage(),
+                    'trace' => $e->getTrace(),
+                    'comment_id' => $commentdata['comment_post_ID'] ?? 0
+                ]);
+                
+                // 异常情况下也转为人工审核
+                $this->add_censor_hook('error', [
+                    'message' => $e->getMessage(),
+                    'error_info' => '系统异常: ' . $e->getMessage()
+                ]);
+            }
+        }        
+
+
+        // 如果通过所有检查，返回评论数据
         return $commentdata;
     }
-    
+        
+    /**
+     * 添加百度审核状态钩子
+     */
+    private function add_censor_hook($status, $result = null) {
+        // 添加钩子让评论进入待审核状态
+        add_filter('pre_comment_approved', function($approved) {
+            return 0; // 返回0表示待审核
+        }, 10, 1);
+        
+        // 如果需要，可以添加额外的元数据
+        add_action('comment_post', function($comment_id) use ($status, $result) {
+            update_comment_meta($comment_id, 'baidu_censor_status', $status);
+            update_comment_meta($comment_id, 'baidu_censor_timestamp', current_time('mysql'));
+            
+            if (isset($result['error_info'])) {
+                update_comment_meta($comment_id, 'baidu_censor_error', $result['error_info']);
+            }
+            if (isset($result['message'])) {
+                update_comment_meta($comment_id, 'baidu_censor_message', $result['message']);
+            }
+        });
+    }
 }
 
 /**
@@ -871,11 +984,20 @@ register_activation_hook(__FILE__, function() {
     );
     
     add_option('baby_wp_comment_filter_options', $default_options);
+    add_option('baby_wp_baidu_textcensor', [
+        'app_id' => '',
+        'api_key' => '',
+        'secret_key' => ''
+    ]);    
+
 });
 
 register_deactivation_hook(__FILE__, function() {
     // 清理工作（如果需要）
-    // 注意：通常不删除用户设置，让用户重新激活时保持配置
+
+    // 重置统计信息
+    baby_wp_fix_stats_data();
+
 });
 
 // 初始化插件

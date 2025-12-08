@@ -240,6 +240,9 @@ function baby_wp_get_plugin_stats() {
         'filtered_by_length' => 0,
         'filtered_by_chinese' => 0,
         'filtered_by_keywords' => 0,
+        'filtered_by_BaiDu' => 0,
+        'pending_by_BaiDu' => 0,
+        'BaiDu_errors' => 0,
         'last_reset' => current_time('timestamp')
     ));
     
@@ -485,4 +488,22 @@ function baby_wp_preview_error_message($key, $placeholders = array()) {
     $placeholders = array_merge($default_placeholders, $placeholders);
     
     return baby_wp_format_error_message($message, $placeholders);
+}
+
+/**
+ * 检查是否启用百度审核
+ */
+function baby_wp_is_baidu_censor_enabled() {
+    $options = get_option('baby_wp_baidu_textcensor');
+    return !empty($options['app_id']) && !empty($options['api_key']) && !empty($options['secret_key']);
+}
+
+
+
+/**
+ * 重置修复现有数据
+ */
+function baby_wp_fix_stats_data() {
+    $fixed_stats = baby_wp_get_plugin_stats();
+    update_option('baby_wp_filter_stats', $fixed_stats);
 }
