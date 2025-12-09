@@ -768,7 +768,10 @@ class Baby_WP_Comment_Filter {
         }
         
         $comment_content = $commentdata['comment_content'];
-        $comment_length = mb_strlen($comment_content);
+        $comment_author = $commentdata['comment_author']; // 获取用户名
+
+        $comment_length = mb_strlen($comment_content); 
+        $comment_author_length = mb_strlen($comment_author); // 获取用户名长度
         
         // 获取错误消息和标题
         $messages = baby_wp_get_error_messages();
@@ -782,7 +785,7 @@ class Baby_WP_Comment_Filter {
             wp_die($message, $titles['too_short'], array('back_link' => true));
         }
         
-        // 检查最多字数
+        // 检查正文最多字数
         $max_length = isset($options['max_length']) ? intval($options['max_length']) : 1800;
         if ($comment_length > $max_length) {
             baby_wp_update_stats('filtered_by_length');
@@ -790,6 +793,14 @@ class Baby_WP_Comment_Filter {
             wp_die($message, $titles['too_long'], array('back_link' => true));
         }
         
+        // 检查评论作者名称长度 
+        $max_length = 30; // 自定义空间不大暂时写死，比wordpress小很多
+        if ($comment_author_length > $max_length) {
+            baby_wp_update_stats('filtered_by_length');
+            $message = baby_wp_format_error_message($messages['name_too_long'], array('max_length' => $max_length));
+            wp_die($message, $titles['too_long'], array('back_link' => true));
+        }
+
         // 检查是否要求中文
         $require_chinese = isset($options['require_chinese']) ? $options['require_chinese'] : 1;
         if ($require_chinese && preg_match('/[\x{4e00}-\x{9fa5}]/u', $comment_content) === 0) {
@@ -825,11 +836,12 @@ class Baby_WP_Comment_Filter {
             try {
                 $email = $commentdata['comment_author_email'] ?? '';
                 $ip = $_SERVER['REMOTE_ADDR'] ?? '';
-                $result = $this->baidu_censor->check_text($comment_content, $email, $ip);
+                $combined_text = $comment_author . "\n" . $comment_content; // 合并用户名和评论内容进行审核
+                $result = $this->baidu_censor->check_text($combined_text, $email, $ip);
                 
                 // 状态处理
                 switch ($result['status'] ?? 'error') {
-                    case 'rejected':
+                    case 'rejected': // 不通过
                         baby_wp_update_stats('filtered_by_BaiDu');
                         wp_die(
                             $result['message'] ?? __('评论包含不符合规范的内容', 'baby-wp-comment-filter'),
@@ -838,7 +850,7 @@ class Baby_WP_Comment_Filter {
                         );
                         break;
                         
-                    case 'pending':
+                    case 'pending': // 待审核
                         baby_wp_update_stats('pending_by_BaiDu');
                         
                         if (isset($result['is_error']) && $result['is_error']) {
@@ -854,7 +866,7 @@ class Baby_WP_Comment_Filter {
                         $this->add_censor_hook('pending', $result);
                         break;
                         
-                    case 'error':
+                    case 'error': // 错误
                         baby_wp_update_stats('BaiDu_errors');
                         error_log('[BaiDu Censor] API严重错误: ' . print_r($result, true));
                         
@@ -862,20 +874,11 @@ class Baby_WP_Comment_Filter {
                         $this->add_censor_hook('error', $result);
                         break;
                 }
-                
             } catch (Exception $e) {
                 // 异常处理
                 baby_wp_update_stats('BaiDu_errors');
                 
                 error_log('[BaiDu Censor] 系统异常: ' . $e->getMessage() . "\n" . $e->getTraceAsString());
-                
-                // 记录完整错误但不暴露给用户
-                update_option('baby_wp_last_censor_error', [
-                    'time' => current_time('mysql'),
-                    'exception' => $e->getMessage(),
-                    'trace' => $e->getTrace(),
-                    'comment_id' => $commentdata['comment_post_ID'] ?? 0
-                ]);
                 
                 // 异常情况下也转为人工审核
                 $this->add_censor_hook('error', [
@@ -884,7 +887,6 @@ class Baby_WP_Comment_Filter {
                 ]);
             }
         }        
-
 
         // 如果通过所有检查，返回评论数据
         return $commentdata;
