@@ -310,7 +310,7 @@ class Baby_WP_Comment_Filter {
         $default_messages = baby_wp_get_default_error_messages();
         
         echo '<div class="error-messages-settings">';
-        echo '<p class="description">自定义各种错误提示消息，让用户体验更加友好。可以使用占位符 <code>{min_length}</code> 和 <code>{max_length}</code>。</p>';
+        echo '<p class="description">自定义各种错误提示消息，让用户体验更加友好。可以使用占位符 <code>{min_length}</code>，<code>{max_length}</code>或<code>{baidu_banned_reason}</code>。</p>';
         
         echo '<table class="form-table widefat">';
         
@@ -349,7 +349,16 @@ class Baby_WP_Comment_Filter {
         echo '<p class="description">当评论包含禁止关键词时显示的消息</p>';
         echo '</td>';
         echo '</tr>';
-        
+
+        // 百度审核失败消息
+        echo '<tr>';
+        echo '<th scope="row"><label for="error_baidu_banned">百度审核失败提示</label></th>';
+        echo '<td>';
+        echo '<textarea name="baby_wp_comment_filter_options[error_messages][baidu_banned]" id="error_baidu_banned" rows="2" cols="80" class="large-text">' . esc_textarea($messages['baidu_banned']) . '</textarea>';
+        echo '<p class="description">当百度审核不通过时显示的消息，可使用 <code>{baidu_banned_reason}</code> 占位符</p>';
+        echo '</td>';
+        echo '</tr>';
+
         echo '</table>';
         
         // 添加重置按钮
@@ -434,10 +443,11 @@ class Baby_WP_Comment_Filter {
         echo '<th scope="row"><label for="title_banned_word">包含禁止词标题</label></th>';
         echo '<td>';
         echo '<input type="text" name="baby_wp_comment_filter_options[error_titles][banned_word]" id="title_banned_word" value="' . esc_attr($titles['banned_word']) . '" class="regular-text" />';
-        echo '<p class="description">当评论包含禁止关键词时显示的错误页面标题</p>';
+        echo '<p class="description">当评论包含禁止关键词/百度审核不通过时显示的错误页面标题</p>';
         echo '</td>';
         echo '</tr>';
-        
+
+
         echo '</table>';
         
         // 添加重置按钮
@@ -594,7 +604,7 @@ class Baby_WP_Comment_Filter {
                     <li><strong>要求包含中文：</strong>勾选后评论必须包含中文字符，过滤纯英文或数字评论</li>
                     <li><strong>自定义禁止关键词：</strong>每行一个关键词，支持正则表达式（如：<code>/spam/i</code>）</li>
                     <li><strong>使用WordPress关键词：</strong>同时使用WordPress后台"讨论设置"中的禁止关键词</li>
-                    <li><strong>错误消息设置：</strong>自定义各种错误提示消息，可以使用占位符 <code>{min_length}</code> 和 <code>{max_length}</code></li>
+                    <li><strong>错误消息设置：</strong>自定义各种错误提示消息，可以使用占位符 <code>{min_length}</code> ， <code>{max_length}</code>或<code>{baidu_banned_reason}</code></li>
                     <li><strong>错误标题设置：</strong>自定义错误页面的标题，让错误提示更加个性化</li>
                 </ul>
             </div>
@@ -685,6 +695,7 @@ class Baby_WP_Comment_Filter {
                 <ul>
                     <li><code>{min_length}</code> - 自动替换为设置的最少字数</li>
                     <li><code>{max_length}</code> - 自动替换为设置的最多字数</li>
+                    <li><code>{baidu_banned_reason}</code> - 自动替换为百度审核不合格原因</li>
                 </ul>
                 
                 <h4>错误消息示例：</h4>
@@ -794,8 +805,8 @@ class Baby_WP_Comment_Filter {
         }
         
         // 检查评论作者名称长度 
-        $max_length = 30; // 自定义空间不大暂时写死，比wordpress小很多
-        if ($comment_author_length > $max_length) {
+        $author_max_length = 30; // 自定义空间不大暂时写死，比wordpress小很多
+        if ($comment_author_length > $author_max_length) {
             baby_wp_update_stats('filtered_by_length');
             $message = baby_wp_format_error_message($messages['name_too_long'], array('max_length' => $max_length));
             wp_die($message, $titles['too_long'], array('back_link' => true));
@@ -843,11 +854,17 @@ class Baby_WP_Comment_Filter {
                 switch ($result['status'] ?? 'error') {
                     case 'rejected': // 不通过
                         baby_wp_update_stats('filtered_by_BaiDu');
-                        wp_die(
-                            $result['message'] ?? __('评论包含不符合规范的内容', 'baby-wp-comment-filter'),
-                            __('评论审核失败', 'baby-wp-comment-filter'),
-                            ['back_link' => true, 'response' => 403]
-                        );
+
+                        $message = baby_wp_format_error_message($messages['baidu_banned'], array('baidu_banned_reason' => $result['message']));
+
+                        wp_die($message, $titles['baidu_banned'], array('back_link' => true));
+                        // 最好还是创建单独的可自定义的提示词，并使用相同的调用方法
+                        // 但要考虑的事情就很多了，启用百度审核后再给出自定义框?占位符显示拒绝原因？
+                        // wp_die(
+                        //     $result['message'] ?? __('评论包含不符合规范的内容', 'baby-wp-comment-filter'),
+                        //     __('评论审核失败', 'baby-wp-comment-filter'),
+                        //     ['back_link' => true, 'response' => 403]
+                        // );
                         break;
                         
                     case 'pending': // 待审核
@@ -975,13 +992,16 @@ register_activation_hook(__FILE__, function() {
             'too_long' => '额，你评论的内容太多啦，最多可以输入{max_length}个字，不要再评论区写论文啊！',
             'too_short' => '评论内容太短了，至少需要{min_length}个字哦！',
             'no_chinese' => '不要乱发哦，让姐姐我不开心就不好了嘛！(评论禁止纯英文字符、数字内容)',
-            'banned_word' => '不要乱发哦，让姐姐我不开心就不好了嘛！(你tmd别发广告了ok？你是傻逼吗？！)'
+            'banned_word' => '不要乱发哦，让姐姐我不开心就不好了嘛！(你tmd别发广告了ok？你是傻逼吗？！)',
+            'baidu_banned' => '评论内容不符合规范，原因：{baidu_banned_reason}，请修改后再提交哦！'// 新增百度审核错误消息
+
         ),
         'error_titles' => array(
             'too_long' => '宝贝，出错了哦 - obaby@mars',
             'too_short' => '宝贝，出错了哦 - obaby@mars',
             'no_chinese' => '姐姐我不开心啦！ - obaby@mars',
-            'banned_word' => '姐姐我不开心啦！ - obaby@mars'
+            'banned_word' => '姐姐我不开心啦！ - obaby@mars',
+            'baidu_banned' => '内容审核不通过 - obaby@mars'// 新增百度审核错误标题
         )
     );
     

@@ -339,7 +339,8 @@ function baby_wp_get_default_error_messages() {
         'too_long' => '额，你评论的内容太多啦，最多可以输入{max_length}个字，不要再评论区写论文啊！',
         'too_short' => '评论内容太短了，至少需要{min_length}个字哦！',
         'no_chinese' => '不要乱发哦，让姐姐我不开心就不好了嘛！(评论禁止纯英文字符、数字内容)',
-        'banned_word' => '不要乱发哦，让姐姐我不开心就不好了嘛！(你tmd别发广告了ok？你是傻逼吗？！)'
+        'banned_word' => '不要乱发哦，让姐姐我不开心就不好了嘛！(你tmd别发广告了ok？你是傻逼吗？！)',
+        'baidu_banned' => '评论内容不符合规范，原因：{baidu_banned_reason}，请修改后再提交哦！'// 新增百度审核错误消息
     );
 }
 
@@ -353,7 +354,8 @@ function baby_wp_get_default_error_titles() {
         'too_long' => '宝贝，出错了哦 - obaby@mars',
         'too_short' => '宝贝，出错了哦 - obaby@mars',
         'no_chinese' => '姐姐我不开心啦！ - obaby@mars',
-        'banned_word' => '姐姐我不开心啦！ - obaby@mars'
+        'banned_word' => '姐姐我不开心啦！ - obaby@mars',
+        'baidu_banned' => '内容审核不通过 - obaby@mars'// 新增百度审核错误标题
     );
 }
 
