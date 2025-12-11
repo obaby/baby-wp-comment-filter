@@ -121,12 +121,13 @@ class Baby_WP_Baidu_TextCensor {
     }
     
     public static function section_callback() {
-        echo '<p>填写完成后起用，任一行留空留空禁用，进行自动化拒绝和审批。<br>获取API密钥: <a href="https://console.bce.baidu.com/ai/?fromai=1#/ai/antiporn/app/list" target="_blank">百度AI控制台</a></p>';
-        echo '<p><strong>使用提示</strong>：<br>
-        1. AppID、API Key、Secret Key在百度 AI 控制台的 <a target="_blank" href="https://console.bce.baidu.com/ai/?fromai=1#/ai/antiporn/app/list">产品服务 / 内容审核 - 应用列表</a> 创建应用后获取；<br>
-        2. AppID填写错误或资源耗尽会导致所有评论进入待审, 停用请任一行留空
-        3. 百度有默认审核策略，如果误杀严重，请进入 <a target="_blank" href="https://ai.baidu.com/censoring#/strategylist">内容审核平台创建自定义规则</a> 进行修改策略；<br>
-        
+        echo '<p>填写完成后起用，任一行留空时禁用，进行自动化拒绝和审批。<br>
+        合规自动通过，疑似或失（包括额度耗尽）败进入待审 </p>';
+        echo '<p><strong>💡 使用说明</strong>：<br>
+        1. AppID、API Key、Secret Key在百度 AI 控制台的 <a target="_blank" href="https://console.bce.baidu.com/ai/?fromai=1#/ai/antiporn/app/list">产品服务 - 内容审核 - 应用列表</a> 创建应用后获取；<br>
+        2. 填写错误或额度耗尽会导致所有评论进入待审, 停用请留空任一行后保存设置；<br>
+        3. 百度有默认审核策略，如果误杀严重，或希望调整，请进入 <a target="_blank" href="https://ai.baidu.com/censoring#/strategylist">内容审核平台创建自定义规则</a> 进行修改策略；<br>
+
         此项功能基于 <a target="_blank" href="https://github.com/sy-records/wp-baidu-textcensor">wp-baidu-textcensor</a> 二次开发; <br>
         </p>';
         // 连接到 GitHub 页面？

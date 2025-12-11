@@ -857,7 +857,7 @@ class Baby_WP_Comment_Filter {
 
                         $message = baby_wp_format_error_message($messages['baidu_banned'], array('baidu_banned_reason' => $result['message']));
 
-                        wp_die($message, $titles['baidu_banned'], array('back_link' => true));
+                        wp_die($message, $titles['banned_word'], array('back_link' => true));
                         // 最好还是创建单独的可自定义的提示词，并使用相同的调用方法
                         // 但要考虑的事情就很多了，启用百度审核后再给出自定义框?占位符显示拒绝原因？
                         // wp_die(
@@ -993,7 +993,7 @@ register_activation_hook(__FILE__, function() {
             'too_short' => '评论内容太短了，至少需要{min_length}个字哦！',
             'no_chinese' => '不要乱发哦，让姐姐我不开心就不好了嘛！(评论禁止纯英文字符、数字内容)',
             'banned_word' => '不要乱发哦，让姐姐我不开心就不好了嘛！(你tmd别发广告了ok？你是傻逼吗？！)',
-            'baidu_banned' => '评论内容不符合规范，原因：{baidu_banned_reason}，请修改后再提交哦！'// 新增百度审核错误消息
+            'baidu_banned' => '检测到：{baidu_banned_reason}，请修改后再提交哦！'// 新增百度审核错误消息
 
         ),
         'error_titles' => array(
@@ -1001,7 +1001,7 @@ register_activation_hook(__FILE__, function() {
             'too_short' => '宝贝，出错了哦 - obaby@mars',
             'no_chinese' => '姐姐我不开心啦！ - obaby@mars',
             'banned_word' => '姐姐我不开心啦！ - obaby@mars',
-            'baidu_banned' => '内容审核不通过 - obaby@mars'// 新增百度审核错误标题
+            // 'baidu_banned' => '内容审核不通过 - obaby@mars' // 百度审核错误标题就不单独设置了
         )
     );
     
