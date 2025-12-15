@@ -2,6 +2,11 @@
 
 namespace Luffy\TextCensor;
 
+// 防止直接访问
+if (!defined('ABSPATH')) {
+    exit;
+}
+
 class AipBase
 {
     /**
