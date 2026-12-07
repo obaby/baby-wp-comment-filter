@@ -2,8 +2,8 @@
 /**
  * Plugin Name: Baby WP 评论强化拦截插件
  * Plugin URI: https://h4ck.org.cn
- * Description: 一个强大的WordPress评论过滤插件，支持字数限制、中文检测、关键词过滤等功能
- * Version: 1.0.5
+ * Description: 一个强大的WordPress评论过滤插件，支持字数限制、中文检测、关键词过滤自动审核等功能
+ * Version: 1.1.0
  * Author: obaby
  * Author URI: https://h4ck.org.cn
  * License: GPL v2 or later
@@ -21,8 +21,8 @@ if (!defined('ABSPATH')) {
 }
 
 // 定义插件常量
-define('BABY_WP_COMMENT_FILTER_VERSION', '1.0.5');
-define('BABY_WP_COMMENT_FILTER_PLUGIN_FILE', __FILE__);
+define('BABY_WP_COMMENT_FILTER_VERSION', '1.1.0');
+define('BABY_WP_COMMENT_FILTER_PLUGIN_FILE', plugin_dir_path(__FILE__));
 define('BABY_WP_COMMENT_FILTER_PLUGIN_DIR', plugin_dir_path(__FILE__));
 define('BABY_WP_COMMENT_FILTER_PLUGIN_URL', plugin_dir_url(__FILE__));
 
@@ -30,11 +30,12 @@ define('BABY_WP_COMMENT_FILTER_PLUGIN_URL', plugin_dir_url(__FILE__));
  * 主插件类
  */
 class Baby_WP_Comment_Filter {
-    
     /**
      * 插件实例
      */
     private static $instance = null;
+
+    private $baidu_censor;
     
     /**
      * 获取插件实例
@@ -52,6 +53,7 @@ class Baby_WP_Comment_Filter {
     private function __construct() {
         $this->init_hooks();
         $this->load_dependencies();
+        $this->baidu_censor = new Baby_WP_Baidu_TextCensor();
     }
     
     /**
@@ -70,6 +72,8 @@ class Baby_WP_Comment_Filter {
      */
     private function load_dependencies() {
         require_once BABY_WP_COMMENT_FILTER_PLUGIN_DIR . 'includes/helper-functions.php';
+        require_once BABY_WP_COMMENT_FILTER_PLUGIN_DIR . 'includes/baidu-textcensor.php';
+        require_once BABY_WP_COMMENT_FILTER_PLUGIN_DIR . 'includes/lib/AipBase.php';
     }
     
     /**
@@ -140,7 +144,7 @@ class Baby_WP_Comment_Filter {
             array($this, 'custom_banned_words_callback'),
             'baby-wp-comment-filter',
             'baby_wp_comment_filter_main'
-        );
+        );     
         
         // 使用WordPress设置的关键词
         add_settings_field(
@@ -168,6 +172,10 @@ class Baby_WP_Comment_Filter {
             'baby-wp-comment-filter',
             'baby_wp_comment_filter_main'
         );
+
+        // 启用、注册百度文本审核设置
+        Baby_WP_Baidu_TextCensor::register_settings();   
+
     }
     
     /**
@@ -198,7 +206,7 @@ class Baby_WP_Comment_Filter {
             $sanitized['max_length'] = max(1, intval($input['max_length']));
         }
         
-        // 处理文本字段
+        // 处理文本字段 - 验证关键词
         if (isset($input['custom_banned_words'])) {
             $sanitized['custom_banned_words'] = sanitize_textarea_field($input['custom_banned_words']);
         }
@@ -302,7 +310,7 @@ class Baby_WP_Comment_Filter {
         $default_messages = baby_wp_get_default_error_messages();
         
         echo '<div class="error-messages-settings">';
-        echo '<p class="description">自定义各种错误提示消息，让用户体验更加友好。可以使用占位符 <code>{min_length}</code> 和 <code>{max_length}</code>。</p>';
+        echo '<p class="description">自定义各种错误提示消息，让用户体验更加友好。可以使用占位符 <code>{min_length}</code>，<code>{max_length}</code>或<code>{baidu_banned_reason}</code>。</p>';
         
         echo '<table class="form-table widefat">';
         
@@ -341,7 +349,16 @@ class Baby_WP_Comment_Filter {
         echo '<p class="description">当评论包含禁止关键词时显示的消息</p>';
         echo '</td>';
         echo '</tr>';
-        
+
+        // 百度审核失败消息
+        echo '<tr>';
+        echo '<th scope="row"><label for="error_baidu_banned">百度审核失败提示</label></th>';
+        echo '<td>';
+        echo '<textarea name="baby_wp_comment_filter_options[error_messages][baidu_banned]" id="error_baidu_banned" rows="2" cols="80" class="large-text">' . esc_textarea($messages['baidu_banned']) . '</textarea>';
+        echo '<p class="description">当百度审核不通过时显示的消息，可使用 <code>{baidu_banned_reason}</code> 占位符，自动替换为例如“存在营销广告不合格”的不合格原因</p>';
+        echo '</td>';
+        echo '</tr>';
+
         echo '</table>';
         
         // 添加重置按钮
@@ -426,10 +443,11 @@ class Baby_WP_Comment_Filter {
         echo '<th scope="row"><label for="title_banned_word">包含禁止词标题</label></th>';
         echo '<td>';
         echo '<input type="text" name="baby_wp_comment_filter_options[error_titles][banned_word]" id="title_banned_word" value="' . esc_attr($titles['banned_word']) . '" class="regular-text" />';
-        echo '<p class="description">当评论包含禁止关键词时显示的错误页面标题</p>';
+        echo '<p class="description">当评论包含禁止关键词/百度审核不通过时显示的错误页面标题</p>';
         echo '</td>';
         echo '</tr>';
-        
+
+
         echo '</table>';
         
         // 添加重置按钮
@@ -586,7 +604,7 @@ class Baby_WP_Comment_Filter {
                     <li><strong>要求包含中文：</strong>勾选后评论必须包含中文字符，过滤纯英文或数字评论</li>
                     <li><strong>自定义禁止关键词：</strong>每行一个关键词，支持正则表达式（如：<code>/spam/i</code>）</li>
                     <li><strong>使用WordPress关键词：</strong>同时使用WordPress后台"讨论设置"中的禁止关键词</li>
-                    <li><strong>错误消息设置：</strong>自定义各种错误提示消息，可以使用占位符 <code>{min_length}</code> 和 <code>{max_length}</code></li>
+                    <li><strong>错误消息设置：</strong>自定义各种错误提示消息，可以使用占位符 <code>{min_length}</code> ， <code>{max_length}</code>或<code>{baidu_banned_reason}</code></li>
                     <li><strong>错误标题设置：</strong>自定义错误页面的标题，让错误提示更加个性化</li>
                 </ul>
             </div>
@@ -595,11 +613,27 @@ class Baby_WP_Comment_Filter {
                 <div class="baby-wp-stats">
                     <h3>📊 插件统计信息</h3>
                     <?php
-                    $stats = baby_wp_get_plugin_stats();
-                    echo '<p><strong>总过滤次数：</strong>' . intval($stats['total_filtered']) . '</p>';
+                        // 调用统计函数
+                        $stats = baby_wp_get_plugin_stats();
+                        echo '<p><strong>总过滤次数：</strong>' . intval($stats['total_filtered']) . '</p>';
+                    ?>
+                    <h4>基础审核</h4>
+                    <?php       
                     echo '<p><strong>字数限制过滤：</strong>' . intval($stats['filtered_by_length']) . '</p>';
                     echo '<p><strong>中文检测过滤：</strong>' . intval($stats['filtered_by_chinese']) . '</p>';
                     echo '<p><strong>关键词过滤：</strong>' . intval($stats['filtered_by_keywords']) . '</p>';
+                    ?>
+                    <h4>百度审核</h4>
+                    <?php
+                    echo '<p><strong>状态：</strong>' . 
+                        (baby_wp_is_baidu_censor_enabled() ? 
+                            '<span style="color: #46b450;">✅ 已启用</span>' : 
+                            '<span style="color: #dc3232;">❌ 未配置</span>') . 
+                        '</p>';      
+                    echo '<p><strong>不合格拒绝 ：</strong>' . intval($stats['filtered_by_BaiDu']) . '</p>';
+                    echo '<p><strong>疑似需审核：</strong>' . intval($stats['pending_by_BaiDu']) . '</p>';
+                    echo '<p><strong>报错次数：</strong>' . intval($stats['BaiDu_errors']) . '</p>';
+
                     echo '<p><strong>最后重置时间：</strong>' . date('Y-m-d H:i:s', $stats['last_reset']) . '</p>';
                     ?>
                     <p>
@@ -661,6 +695,7 @@ class Baby_WP_Comment_Filter {
                 <ul>
                     <li><code>{min_length}</code> - 自动替换为设置的最少字数</li>
                     <li><code>{max_length}</code> - 自动替换为设置的最多字数</li>
+                    <li><code>{baidu_banned_reason}</code> - 自动替换为百度审核不合格原因</li>
                 </ul>
                 
                 <h4>错误消息示例：</h4>
@@ -715,21 +750,21 @@ class Baby_WP_Comment_Filter {
      * AJAX处理重置统计信息
      */
     public function ajax_reset_stats() {
-        // 检查权限
-        if (!current_user_can('manage_options')) {
-            wp_die('权限不足');
+        // 验证nonce（优先级更高）
+        if (empty($_POST['nonce']) || !wp_verify_nonce($_POST['nonce'], 'baby_wp_reset_stats')) {
+            wp_send_json_error(array('message' => '安全验证失败'));
         }
         
-        // 验证nonce
-        if (!wp_verify_nonce($_POST['nonce'], 'baby_wp_reset_stats')) {
-            wp_die('安全验证失败');
+        // 检查权限
+        if (!current_user_can('manage_options')) {
+            wp_send_json_error(array('message' => '权限不足'));
         }
         
         // 重置统计信息
         baby_wp_reset_stats();
         
-        // 返回成功响应
-        wp_send_json_success('统计信息已重置');
+        // 返回成功响应（使用wp_send_json_success）
+        wp_send_json_success(array('message' => '统计信息已重置'));
     }
     
     /**
@@ -744,7 +779,10 @@ class Baby_WP_Comment_Filter {
         }
         
         $comment_content = $commentdata['comment_content'];
-        $comment_length = mb_strlen($comment_content);
+        $comment_author = $commentdata['comment_author']; // 获取用户名
+
+        $comment_length = mb_strlen($comment_content); 
+        $comment_author_length = mb_strlen($comment_author); // 获取用户名长度
         
         // 获取错误消息和标题
         $messages = baby_wp_get_error_messages();
@@ -758,7 +796,7 @@ class Baby_WP_Comment_Filter {
             wp_die($message, $titles['too_short'], array('back_link' => true));
         }
         
-        // 检查最多字数
+        // 检查正文最多字数
         $max_length = isset($options['max_length']) ? intval($options['max_length']) : 1800;
         if ($comment_length > $max_length) {
             baby_wp_update_stats('filtered_by_length');
@@ -766,6 +804,14 @@ class Baby_WP_Comment_Filter {
             wp_die($message, $titles['too_long'], array('back_link' => true));
         }
         
+        // 检查评论作者名称长度 
+        $author_max_length = 30; // 自定义空间不大暂时写死，比wordpress小很多
+        if ($comment_author_length > $author_max_length) {
+            baby_wp_update_stats('filtered_by_length');
+            $message = baby_wp_format_error_message($messages['name_too_long'], array('max_length' => $max_length));
+            wp_die($message, $titles['too_long'], array('back_link' => true));
+        }
+
         // 检查是否要求中文
         $require_chinese = isset($options['require_chinese']) ? $options['require_chinese'] : 1;
         if ($require_chinese && preg_match('/[\x{4e00}-\x{9fa5}]/u', $comment_content) === 0) {
@@ -795,10 +841,96 @@ class Baby_WP_Comment_Filter {
             baby_wp_update_stats('filtered_by_keywords');
             wp_die($messages['banned_word'], $titles['banned_word'], array('back_link' => true));
         }
-        
+
+        // 百度文本审核
+        if (baby_wp_is_baidu_censor_enabled()) {
+            try {
+                $email = $commentdata['comment_author_email'] ?? '';
+                $ip = $_SERVER['REMOTE_ADDR'] ?? '';
+                $combined_text = $comment_author . "\n" . $comment_content; // 合并用户名和评论内容进行审核
+                $result = $this->baidu_censor->check_text($combined_text, $email, $ip);
+                
+                // 状态处理
+                switch ($result['status'] ?? 'error') {
+                    case 'rejected': // 不通过
+                        baby_wp_update_stats('filtered_by_BaiDu');
+
+                        $message = baby_wp_format_error_message($messages['baidu_banned'], array('baidu_banned_reason' => $result['message']));
+
+                        wp_die($message, $titles['banned_word'], array('back_link' => true));
+                        // 最好还是创建单独的可自定义的提示词，并使用相同的调用方法
+                        // 但要考虑的事情就很多了，启用百度审核后再给出自定义框?占位符显示拒绝原因？
+                        // wp_die(
+                        //     $result['message'] ?? __('评论包含不符合规范的内容', 'baby-wp-comment-filter'),
+                        //     __('评论审核失败', 'baby-wp-comment-filter'),
+                        //     ['back_link' => true, 'response' => 403]
+                        // );
+                        break;
+                        
+                    case 'pending': // 待审核
+                        baby_wp_update_stats('pending_by_BaiDu');
+                        
+                        if (isset($result['is_error']) && $result['is_error']) {
+                            baby_wp_update_stats('BaiDu_errors');
+                            error_log('[BaiDu Censor] API错误: ' . print_r([
+                                'time' => current_time('mysql'),
+                                'error' => $result['error_info'] ?? $result,
+                                'comment_snippet' => substr($comment_content, 0, 100)
+                            ], true));
+                        }
+                        
+                        // 使用统一的方法添加钩子
+                        $this->add_censor_hook('pending', $result);
+                        break;
+                        
+                    case 'error': // 错误
+                        baby_wp_update_stats('BaiDu_errors');
+                        error_log('[BaiDu Censor] API严重错误: ' . print_r($result, true));
+                        
+                        // 使用统一的方法添加钩子
+                        $this->add_censor_hook('error', $result);
+                        break;
+                }
+            } catch (Exception $e) {
+                // 异常处理
+                baby_wp_update_stats('BaiDu_errors');
+                
+                error_log('[BaiDu Censor] 系统异常: ' . $e->getMessage() . "\n" . $e->getTraceAsString());
+                
+                // 异常情况下也转为人工审核
+                $this->add_censor_hook('error', [
+                    'message' => $e->getMessage(),
+                    'error_info' => '系统异常: ' . $e->getMessage()
+                ]);
+            }
+        }        
+
+        // 如果通过所有检查，返回评论数据
         return $commentdata;
     }
-    
+        
+    /**
+     * 添加百度审核状态钩子
+     */
+    private function add_censor_hook($status, $result = null) {
+        // 添加钩子让评论进入待审核状态
+        add_filter('pre_comment_approved', function($approved) {
+            return 0; // 返回0表示待审核
+        }, 10, 1);
+        
+        // 如果需要，可以添加额外的元数据
+        add_action('comment_post', function($comment_id) use ($status, $result) {
+            update_comment_meta($comment_id, 'baidu_censor_status', $status);
+            update_comment_meta($comment_id, 'baidu_censor_timestamp', current_time('mysql'));
+            
+            if (isset($result['error_info'])) {
+                update_comment_meta($comment_id, 'baidu_censor_error', $result['error_info']);
+            }
+            if (isset($result['message'])) {
+                update_comment_meta($comment_id, 'baidu_censor_message', $result['message']);
+            }
+        });
+    }
 }
 
 /**
@@ -860,22 +992,30 @@ register_activation_hook(__FILE__, function() {
             'too_long' => '额，你评论的内容太多啦，最多可以输入{max_length}个字，不要再评论区写论文啊！',
             'too_short' => '评论内容太短了，至少需要{min_length}个字哦！',
             'no_chinese' => '不要乱发哦，让姐姐我不开心就不好了嘛！(评论禁止纯英文字符、数字内容)',
-            'banned_word' => '不要乱发哦，让姐姐我不开心就不好了嘛！(你tmd别发广告了ok？你是傻逼吗？！)'
+            'banned_word' => '不要乱发哦，让姐姐我不开心就不好了嘛！(你tmd别发广告了ok？你是傻逼吗？！)',
+            'baidu_banned' => '检测到：{baidu_banned_reason}，请修改后再提交哦！'// 新增百度审核错误消息
         ),
         'error_titles' => array(
             'too_long' => '宝贝，出错了哦 - obaby@mars',
             'too_short' => '宝贝，出错了哦 - obaby@mars',
             'no_chinese' => '姐姐我不开心啦！ - obaby@mars',
-            'banned_word' => '姐姐我不开心啦！ - obaby@mars'
+            'banned_word' => '姐姐我不开心啦！ - obaby@mars',
+            // 'baidu_banned' => '内容审核不通过 - obaby@mars' // 百度审核错误标题就不单独设置了
         )
     );
     
     add_option('baby_wp_comment_filter_options', $default_options);
+    add_option('baby_wp_baidu_textcensor', [
+        'app_id' => '',
+        'api_key' => '',
+        'secret_key' => ''
+    ]);    
+
 });
 
 register_deactivation_hook(__FILE__, function() {
     // 清理工作（如果需要）
-    // 注意：通常不删除用户设置，让用户重新激活时保持配置
+
 });
 
 // 初始化插件

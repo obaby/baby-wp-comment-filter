@@ -115,12 +115,15 @@ function baby_wp_log_comment_filter($comment_content, $reason, $keyword = '') {
         return;
     }
     
+    // 使用安全的IP获取方法
+    $ip = baby_wp_get_user_ip();
+    
     $log_message = sprintf(
         '[Baby WP Comment Filter] 评论被过滤 - 原因: %s, 内容: %s, 关键词: %s, IP: %s, 时间: %s',
         $reason,
         substr($comment_content, 0, 100) . (strlen($comment_content) > 100 ? '...' : ''),
         $keyword,
-        $_SERVER['REMOTE_ADDR'] ?? 'unknown',
+        $ip,
         current_time('Y-m-d H:i:s')
     );
     
@@ -240,6 +243,9 @@ function baby_wp_get_plugin_stats() {
         'filtered_by_length' => 0,
         'filtered_by_chinese' => 0,
         'filtered_by_keywords' => 0,
+        'filtered_by_BaiDu' => 0,
+        'pending_by_BaiDu' => 0,
+        'BaiDu_errors' => 0,
         'last_reset' => current_time('timestamp')
     ));
     
@@ -270,6 +276,9 @@ function baby_wp_reset_stats() {
         'filtered_by_length' => 0,
         'filtered_by_chinese' => 0,
         'filtered_by_keywords' => 0,
+        'filtered_by_BaiDu' => 0,
+        'pending_by_BaiDu' => 0,
+        'BaiDu_errors' => 0,
         'last_reset' => current_time('timestamp')
     );
     
@@ -336,7 +345,8 @@ function baby_wp_get_default_error_messages() {
         'too_long' => '额，你评论的内容太多啦，最多可以输入{max_length}个字，不要再评论区写论文啊！',
         'too_short' => '评论内容太短了，至少需要{min_length}个字哦！',
         'no_chinese' => '不要乱发哦，让姐姐我不开心就不好了嘛！(评论禁止纯英文字符、数字内容)',
-        'banned_word' => '不要乱发哦，让姐姐我不开心就不好了嘛！(你tmd别发广告了ok？你是傻逼吗？！)'
+        'banned_word' => '不要乱发哦，让姐姐我不开心就不好了嘛！(你tmd别发广告了ok？你是傻逼吗？！)',
+        'baidu_banned' => '检测到：{baidu_banned_reason}，请修改后再提交哦！'// 新增百度审核错误消息
     );
 }
 
@@ -350,7 +360,8 @@ function baby_wp_get_default_error_titles() {
         'too_long' => '宝贝，出错了哦 - obaby@mars',
         'too_short' => '宝贝，出错了哦 - obaby@mars',
         'no_chinese' => '姐姐我不开心啦！ - obaby@mars',
-        'banned_word' => '姐姐我不开心啦！ - obaby@mars'
+        'banned_word' => '姐姐我不开心啦！ - obaby@mars',
+        'baidu_banned' => '内容审核不通过 - obaby@mars'// 新增百度审核错误标题
     );
 }
 
@@ -486,3 +497,13 @@ function baby_wp_preview_error_message($key, $placeholders = array()) {
     
     return baby_wp_format_error_message($message, $placeholders);
 }
+
+/**
+ * 检查是否启用百度审核
+ */
+function baby_wp_is_baidu_censor_enabled() {
+    $options = get_option('baby_wp_baidu_textcensor');
+    return !empty($options['app_id']) && !empty($options['api_key']) && !empty($options['secret_key']);
+}
+
+
